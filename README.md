@@ -1,1 +1,0 @@
-# Veeronica-bypass-mobile-spoofer

@@ -1,0 +1,124 @@
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+if type(env.__VEERO_FIX_UNLOAD) == "function" then pcall(env.__VEERO_FIX_UNLOAD) end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then return end
+
+local actorsMod, hookedActor, lastChar, lastParent, isVeero = nil, nil, nil, nil, false
+local hookedCallbacks = {}
+local unloaded = false
+
+local function isValidMatch()
+	local char = LocalPlayer.Character
+	if not char then
+		lastChar, lastParent, isVeero = nil, nil, false
+		return false
+	end
+
+	local map = Workspace:FindFirstChild("Map")
+	local ingame = map and map:FindFirstChild("Ingame")
+	if not (ingame and ingame:FindFirstChild("Map")) then return false end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not (hum and hum.Health > 0) then return false end
+
+	if char == lastChar and char.Parent == lastParent then return isVeero end
+
+	lastChar, lastParent, isVeero = char, char.Parent, false
+	local pf = Workspace:FindFirstChild("Players")
+	local survivors = pf and pf:FindFirstChild("Survivors")
+	if not survivors or char.Parent ~= survivors then return false end
+
+	local id = (char.Name .. " " .. tostring(char:GetAttribute("CharacterName") or "") .. " " .. tostring(char:GetAttribute("ActorDisplayName") or "")):lower()
+	isVeero = id:find("veeronica", 1, true) ~= nil
+	return isVeero
+end
+
+local function getActor(char)
+	if not actorsMod then
+		local m = ReplicatedStorage:FindFirstChild("Modules")
+		local g = m and m:FindFirstChild("Gameplay")
+		local a = g and g:FindFirstChild("Actors")
+		if a and a:IsA("ModuleScript") then
+			local ok, mod = pcall(require, a)
+			if ok and type(mod) == "table" then actorsMod = mod end
+		end
+	end
+	local list = actorsMod and actorsMod.CurrentActors
+	if type(list) ~= "table" then return nil end
+	local act = list[LocalPlayer]
+	if type(act) ~= "table" then
+		for _, v in pairs(list) do
+			if type(v) == "table" and (v.Player == LocalPlayer or v.Rig == char) then
+				act = v
+				break
+			end
+		end
+	end
+	return type(act) == "table" and act or nil
+end
+
+local function unhookAbilities()
+	for ability, orig in pairs(hookedCallbacks) do
+		if type(ability) == "table" and ability.Callback ~= orig then
+			pcall(function() ability.Callback = orig end)
+		end
+	end
+	table.clear(hookedCallbacks)
+	hookedActor = nil
+end
+
+local function hookAbilities(actor)
+	if actor == hookedActor then return end
+	unhookAbilities()
+
+	local abilities = actor and actor.Behavior and actor.Behavior.Abilities
+	if type(abilities) ~= "table" then return end
+
+	for key, ability in pairs(abilities) do
+		if type(ability) == "table" and type(ability.Callback) == "function" then
+			local tag = (tostring(key) .. " " .. tostring(ability.Name or "") .. " " .. tostring(ability.AltName or "")):lower()
+			if tag:find("vandal", 1, true) or tag:find("spray", 1, true) or tag:find("sk8", 1, true) or tag:find("trick", 1, true) then
+				local orig = ability.Callback
+				hookedCallbacks[ability] = orig
+				ability.Callback = function(...)
+					if unloaded then return orig(...) end
+					local prev = LocalPlayer:GetAttribute("Device")
+					if prev ~= "Mobile" then
+						LocalPlayer:SetAttribute("Device", "Mobile")
+						local ok, r1, r2, r3 = pcall(orig, ...)
+						LocalPlayer:SetAttribute("Device", prev)
+						if not ok then error(r1, 0) end
+						return r1, r2, r3
+					end
+					return orig(...)
+				end
+			end
+		end
+	end
+
+	if next(hookedCallbacks) ~= nil then hookedActor = actor end
+end
+
+task.spawn(function()
+	while not unloaded do
+		if isValidMatch() then
+			local actor = getActor(LocalPlayer.Character)
+			if actor then hookAbilities(actor) end
+		elseif hookedActor then
+			unhookAbilities()
+		end
+		task.wait(0.4)
+	end
+end)
+
+env.__VEERO_FIX_UNLOAD = function()
+	if unloaded then return end
+	unloaded = true
+	unhookAbilities()
+	env.__VEERO_FIX_UNLOAD = nil
+end
